@@ -3,6 +3,7 @@ import { HTTP_STATUS } from '../constants/httpStatus';
 import { CustomRequestStatus } from '../constants/orderStatus';
 import { CustomRequest, ICustomRequest } from '../models/CustomRequest.model';
 import { AppError } from '../utils/AppError';
+import { sendAdminNewCustomRequestEmail } from './email.service';
 
 function generateRequestNumber(): string {
   const year = new Date().getFullYear();
@@ -22,7 +23,7 @@ export async function createCustomRequest(data: {
   referenceImages: Array<{ url: string; publicId: string }>;
   neededByDate?: string;
 }): Promise<ICustomRequest> {
-  return CustomRequest.create({
+  const created = await CustomRequest.create({
     requestNumber: generateRequestNumber(),
     customerName: data.customerName,
     phone: data.phone,
@@ -35,6 +36,15 @@ export async function createCustomRequest(data: {
     referenceImages: data.referenceImages,
     neededByDate: data.neededByDate ? new Date(data.neededByDate) : undefined,
   });
+
+  void sendAdminNewCustomRequestEmail({
+    requestNumber: created.requestNumber,
+    customerName: created.customerName,
+    phone: created.phone,
+    giftType: created.giftType,
+  }).catch((err) => console.error('Admin custom request email failed:', err));
+
+  return created;
 }
 
 export async function listCustomRequests(filters: {

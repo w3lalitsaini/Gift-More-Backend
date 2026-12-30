@@ -8,6 +8,8 @@ export interface IAdminUser extends Document {
   role: AdminRole;
   isActive: boolean;
   lastLoginAt?: Date;
+  resetPasswordTokenHash?: string;
+  resetPasswordExpiresAt?: Date;
   createdAt: Date;
   updatedAt: Date;
 }
@@ -42,6 +44,14 @@ const adminUserSchema = new Schema<IAdminUser>(
     },
     lastLoginAt: {
       type: Date,
+    },
+    resetPasswordTokenHash: {
+      type: String,
+      select: false,
+    },
+    resetPasswordExpiresAt: {
+      type: Date,
+      select: false,
     },
   },
   {

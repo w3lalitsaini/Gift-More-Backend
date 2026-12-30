@@ -54,3 +54,29 @@ export const me = asyncHandler(async (req: Request, res: Response) => {
     },
   });
 });
+
+export const forgotPassword = asyncHandler(async (req: Request, res: Response) => {
+  const { email } = req.body as { email: string };
+  await authService.requestAdminPasswordReset(email);
+
+  res.status(HTTP_STATUS.OK).json({
+    success: true,
+    message: 'If an active admin account exists for that email, a reset code has been sent.',
+    data: null,
+  });
+});
+
+export const resetPassword = asyncHandler(async (req: Request, res: Response) => {
+  const { email, otp, newPassword } = req.body as {
+    email: string;
+    otp: string;
+    newPassword: string;
+  };
+  await authService.resetAdminPassword(email, otp, newPassword);
+
+  res.status(HTTP_STATUS.OK).json({
+    success: true,
+    message: 'Password updated successfully. You can now sign in.',
+    data: null,
+  });
+});

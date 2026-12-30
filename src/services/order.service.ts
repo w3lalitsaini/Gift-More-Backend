@@ -5,6 +5,11 @@ import { IOrder, IOrderItem, Order } from '../models/Order.model';
 import { Product } from '../models/Product.model';
 import { AppError } from '../utils/AppError';
 import { buildOrderWhatsAppUrl } from '../utils/whatsapp';
+import {
+  sendAdminNewOrderEmail,
+  sendOrderConfirmationEmail,
+  sendOrderStatusEmail,
+} from './email.service';
 import { getPublicSettings } from './settings.service';
 
 export interface CreateOrderInput {
@@ -170,6 +175,30 @@ export async function createCodOrder(input: CreateOrderInput): Promise<{
       storeWhatsappNumber: settings.whatsappNumber,
     });
 
+    // Non-blocking email notifications
+    if (order.customer.email) {
+      void sendOrderConfirmationEmail({
+        to: order.customer.email,
+        customerName: order.customer.name,
+        orderNumber: order.orderNumber,
+        totalAmount: order.totalAmount,
+        items: orderItems.map((i) => ({
+          nameSnapshot: i.nameSnapshot,
+          quantity: i.quantity,
+          lineTotal: i.lineTotal,
+        })),
+        whatsappUrl,
+      }).catch((err) => console.error('Order confirmation email failed:', err));
+    }
+
+    void sendAdminNewOrderEmail({
+      orderNumber: order.orderNumber,
+      customerName: order.customer.name,
+      phone: order.customer.phone,
+      totalAmount: order.totalAmount,
+      city: order.shippingAddress.city,
+    }).catch((err) => console.error('Admin new order email failed:', err));
+
     return { order, whatsappUrl };
   } catch (error) {
     // Rollback stock decrements if any step failed before order creation
@@ -279,5 +308,16 @@ export async function updateOrderStatus(
   });
 
   await order.save();
+
+  if (order.customer.email) {
+    void sendOrderStatusEmail({
+      to: order.customer.email,
+      customerName: order.customer.name,
+      orderNumber: order.orderNumber,
+      status,
+      note,
+    }).catch((err) => console.error('Order status email failed:', err));
+  }
+
   return order;
 }

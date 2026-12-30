@@ -3,7 +3,11 @@ import * as authController from '../controllers/auth.controller';
 import { authenticateAdmin } from '../middleware/auth.middleware';
 import { authRateLimiter } from '../middleware/rateLimit.middleware';
 import { validateRequest } from '../middleware/validate.middleware';
-import { loginSchema } from '../validators/auth.validator';
+import {
+  forgotPasswordSchema,
+  loginSchema,
+  resetPasswordSchema,
+} from '../validators/auth.validator';
 
 const router = Router();
 
@@ -15,5 +19,17 @@ router.post(
 );
 router.post('/logout', authController.logout);
 router.get('/me', authenticateAdmin, authController.me);
+router.post(
+  '/forgot-password',
+  authRateLimiter,
+  validateRequest({ body: forgotPasswordSchema }),
+  authController.forgotPassword
+);
+router.post(
+  '/reset-password',
+  authRateLimiter,
+  validateRequest({ body: resetPasswordSchema }),
+  authController.resetPassword
+);
 
 export default router;

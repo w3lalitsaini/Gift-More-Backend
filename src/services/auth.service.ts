@@ -1,8 +1,10 @@
+import crypto from 'crypto';
 import bcrypt from 'bcryptjs';
 import { HTTP_STATUS } from '../constants/httpStatus';
 import { AdminUser, IAdminUser } from '../models/AdminUser.model';
 import { AppError } from '../utils/AppError';
 import { signAdminToken } from '../utils/jwt';
+import { sendAdminPasswordResetOtpEmail } from './email.service';
 
 export async function loginAdmin(email: string, password: string): Promise<{
   token: string;
@@ -45,4 +47,49 @@ export async function getAdminProfile(adminId: string): Promise<IAdminUser> {
     throw new AppError('Admin not found', HTTP_STATUS.NOT_FOUND);
   }
   return admin;
+}
+
+export async function requestAdminPasswordReset(email: string): Promise<void> {
+  const admin = await AdminUser.findOne({ email: email.toLowerCase(), isActive: true });
+  // Return silently if not found to avoid email enumeration
+  if (!admin) {
+    return;
+  }
+
+  const otp = String(crypto.randomInt(100000, 999999));
+  const tokenHash = crypto.createHash('sha256').update(otp).digest('hex');
+
+  admin.resetPasswordTokenHash = tokenHash;
+  admin.resetPasswordExpiresAt = new Date(Date.now() + 15 * 60 * 1000);
+  await admin.save();
+
+  await sendAdminPasswordResetOtpEmail({
+    to: admin.email,
+    adminName: admin.name,
+    otp,
+  });
+}
+
+export async function resetAdminPassword(
+  email: string,
+  otp: string,
+  newPassword: string
+): Promise<void> {
+  const tokenHash = crypto.createHash('sha256').update(otp).digest('hex');
+
+  const admin = await AdminUser.findOne({
+    email: email.toLowerCase(),
+    isActive: true,
+    resetPasswordTokenHash: tokenHash,
+    resetPasswordExpiresAt: { $gt: new Date() },
+  }).select('+resetPasswordTokenHash +resetPasswordExpiresAt');
+
+  if (!admin) {
+    throw new AppError('Invalid or expired verification code', HTTP_STATUS.BAD_REQUEST);
+  }
+
+  admin.passwordHash = await bcrypt.hash(newPassword, 12);
+  admin.resetPasswordTokenHash = undefined;
+  admin.resetPasswordExpiresAt = undefined;
+  await admin.save();
 }
