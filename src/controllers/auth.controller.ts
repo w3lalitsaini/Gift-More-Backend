@@ -1,0 +1,56 @@
+import { Request, Response } from 'express';
+import { env } from '../config/env';
+import { HTTP_STATUS } from '../constants/httpStatus';
+import * as authService from '../services/auth.service';
+import { asyncHandler } from '../utils/asyncHandler';
+
+const SEVEN_DAYS_MS = 7 * 24 * 60 * 60 * 1000;
+
+export const login = asyncHandler(async (req: Request, res: Response) => {
+  const { email, password } = req.body as { email: string; password: string };
+  const result = await authService.loginAdmin(email, password);
+
+  const isProd = env.NODE_ENV === 'production';
+  res.cookie(env.COOKIE_NAME, result.token, {
+    httpOnly: true,
+    secure: isProd,
+    sameSite: isProd ? 'none' : 'lax',
+    maxAge: SEVEN_DAYS_MS,
+  });
+
+  res.status(HTTP_STATUS.OK).json({
+    success: true,
+    message: 'Logged in successfully',
+    data: { admin: result.admin },
+  });
+});
+
+export const logout = asyncHandler(async (_req: Request, res: Response) => {
+  const isProd = env.NODE_ENV === 'production';
+  res.clearCookie(env.COOKIE_NAME, {
+    httpOnly: true,
+    secure: isProd,
+    sameSite: isProd ? 'none' : 'lax',
+  });
+
+  res.status(HTTP_STATUS.OK).json({
+    success: true,
+    message: 'Logged out successfully',
+    data: null,
+  });
+});
+
+export const me = asyncHandler(async (req: Request, res: Response) => {
+  const admin = await authService.getAdminProfile(req.admin!.sub);
+  res.status(HTTP_STATUS.OK).json({
+    success: true,
+    data: {
+      admin: {
+        id: admin._id.toString(),
+        name: admin.name,
+        email: admin.email,
+        role: admin.role,
+      },
+    },
+  });
+});
