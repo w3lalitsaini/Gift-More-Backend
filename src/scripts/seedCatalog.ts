@@ -1,4 +1,5 @@
 import { connectDB, disconnectDB } from '../config/db';
+import { env } from '../config/env';
 import { Category } from '../models/Category.model';
 import { ICustomizationField, PricingType, Product } from '../models/Product.model';
 import { slugify } from '../utils/slugify';
@@ -537,6 +538,15 @@ const PRODUCTS: SeedProduct[] = [
 ];
 
 async function seedCatalog(): Promise<void> {
+  const hasForceFlag = process.argv.includes('--force-demo');
+  if (env.NODE_ENV === 'production' && !hasForceFlag) {
+    console.error(
+      '❌ Refusing to run demo catalog seed in production. Pass --force-demo only if intentional.'
+    );
+    process.exit(1);
+  }
+
+  console.log('ℹ️ Seeding DEMO/SAMPLE catalog data (never overwrites existing categories or products)...');
   await connectDB();
 
   const categoryMap = new Map<string, string>();

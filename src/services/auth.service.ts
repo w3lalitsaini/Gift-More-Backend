@@ -4,9 +4,10 @@ import { HTTP_STATUS } from '../constants/httpStatus';
 import { AdminUser, IAdminUser } from '../models/AdminUser.model';
 import { AppError } from '../utils/AppError';
 import { signAdminToken } from '../utils/jwt';
-import { sendAdminPasswordResetOtpEmail } from './email.service';
+import { isEmailProviderConfigured, sendAdminPasswordResetOtpEmail } from './email.service';
 
 const MAX_OTP_ATTEMPTS = 5;
+const OTP_RESEND_COOLDOWN_MS = 60 * 1000;
 
 export async function loginAdmin(email: string, password: string): Promise<{
   token: string;
@@ -57,9 +58,29 @@ export async function getAdminProfile(adminId: string): Promise<IAdminUser> {
 }
 
 export async function requestAdminPasswordReset(email: string): Promise<void> {
-  const admin = await AdminUser.findOne({ email: email.toLowerCase(), isActive: true });
+  if (!isEmailProviderConfigured()) {
+    throw new AppError(
+      'Password recovery email service is currently unavailable. Please contact support.',
+      HTTP_STATUS.INTERNAL_SERVER_ERROR
+    );
+  }
+
+  const admin = await AdminUser.findOne({ email: email.toLowerCase(), isActive: true }).select(
+    '+resetOtpLastRequestedAt'
+  );
+  // Do not expose whether an admin email address exists
   if (!admin) {
     return;
+  }
+
+  if (
+    admin.resetOtpLastRequestedAt &&
+    Date.now() - admin.resetOtpLastRequestedAt.getTime() < OTP_RESEND_COOLDOWN_MS
+  ) {
+    throw new AppError(
+      'Please wait 60 seconds before requesting another reset code.',
+      HTTP_STATUS.TOO_MANY_REQUESTS
+    );
   }
 
   const otp = String(crypto.randomInt(100000, 999999));
@@ -68,13 +89,26 @@ export async function requestAdminPasswordReset(email: string): Promise<void> {
   admin.resetPasswordTokenHash = tokenHash;
   admin.resetPasswordExpiresAt = new Date(Date.now() + 15 * 60 * 1000);
   admin.resetOtpAttempts = 0;
+  admin.resetOtpLastRequestedAt = new Date();
   await admin.save();
 
-  await sendAdminPasswordResetOtpEmail({
-    to: admin.email,
-    adminName: admin.name,
-    otp,
-  });
+  try {
+    await sendAdminPasswordResetOtpEmail({
+      to: admin.email,
+      adminName: admin.name,
+      otp,
+    });
+  } catch {
+    // Roll back OTP state if email delivery fails so we never leave an undelivered active OTP
+    admin.resetPasswordTokenHash = undefined;
+    admin.resetPasswordExpiresAt = undefined;
+    admin.resetOtpAttempts = 0;
+    await admin.save();
+    throw new AppError(
+      'Unable to send reset code right now. Please try again later.',
+      HTTP_STATUS.INTERNAL_SERVER_ERROR
+    );
+  }
 }
 
 export async function resetAdminPassword(
@@ -113,6 +147,7 @@ export async function resetAdminPassword(
   admin.resetPasswordTokenHash = undefined;
   admin.resetPasswordExpiresAt = undefined;
   admin.resetOtpAttempts = 0;
+  admin.resetOtpLastRequestedAt = undefined;
   admin.tokenVersion = (admin.tokenVersion ?? 0) + 1;
   await admin.save();
 }

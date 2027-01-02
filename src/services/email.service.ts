@@ -1,5 +1,7 @@
 import nodemailer from 'nodemailer';
 import { env } from '../config/env';
+import { HTTP_STATUS } from '../constants/httpStatus';
+import { AppError } from '../utils/AppError';
 
 interface SendEmailInput {
   to: string;
@@ -7,6 +9,33 @@ interface SendEmailInput {
   subject: string;
   html: string;
   text?: string;
+}
+
+export function escapeHtml(unsafe: string): string {
+  return unsafe
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+}
+
+export function sanitizeSafeHttpUrl(rawUrl: string): string {
+  try {
+    const parsed = new URL(rawUrl);
+    if (parsed.protocol === 'https:' || parsed.protocol === 'http:') {
+      return parsed.toString();
+    }
+  } catch {
+    // Fall through to safe fallback
+  }
+  return 'https://wa.me/918233277125';
+}
+
+export function isEmailProviderConfigured(): boolean {
+  const hasSmtp = Boolean(env.SMTP_HOST && env.SMTP_USER && env.SMTP_PASSWORD);
+  const hasBrevo = Boolean(env.BREVO_API_KEY);
+  return hasSmtp || hasBrevo;
 }
 
 function getNodemailerTransport() {
@@ -25,8 +54,14 @@ function getNodemailerTransport() {
   });
 }
 
-export async function sendEmail(input: SendEmailInput): Promise<boolean> {
-  // 1. Prefer Nodemailer SMTP transport when SMTP_USER and SMTP_PASSWORD are set
+export async function sendEmail(input: SendEmailInput): Promise<void> {
+  if (!isEmailProviderConfigured()) {
+    throw new AppError(
+      'Email delivery service is not configured.',
+      HTTP_STATUS.INTERNAL_SERVER_ERROR
+    );
+  }
+
   const transport = getNodemailerTransport();
   if (transport) {
     await transport.sendMail({
@@ -36,54 +71,47 @@ export async function sendEmail(input: SendEmailInput): Promise<boolean> {
       html: input.html,
       text: input.text,
     });
-    return true;
+    return;
   }
 
-  // 2. Fallback to Brevo Transactional Email API when BREVO_API_KEY is set
-  if (env.BREVO_API_KEY) {
-    const response = await fetch('https://api.brevo.com/v3/smtp/email', {
-      method: 'POST',
-      headers: {
-        accept: 'application/json',
-        'content-type': 'application/json',
-        'api-key': env.BREVO_API_KEY,
+  const response = await fetch('https://api.brevo.com/v3/smtp/email', {
+    method: 'POST',
+    headers: {
+      accept: 'application/json',
+      'content-type': 'application/json',
+      'api-key': env.BREVO_API_KEY,
+    },
+    body: JSON.stringify({
+      sender: {
+        name: env.SMTP_FROM_NAME,
+        email: env.SMTP_FROM_EMAIL,
       },
-      body: JSON.stringify({
-        sender: {
-          name: env.SMTP_FROM_NAME,
-          email: env.SMTP_FROM_EMAIL,
+      to: [
+        {
+          email: input.to,
+          ...(input.toName ? { name: input.toName } : {}),
         },
-        to: [
-          {
-            email: input.to,
-            ...(input.toName ? { name: input.toName } : {}),
-          },
-        ],
-        subject: input.subject,
-        htmlContent: input.html,
-        ...(input.text ? { textContent: input.text } : {}),
-      }),
-    });
+      ],
+      subject: input.subject,
+      htmlContent: input.html,
+      ...(input.text ? { textContent: input.text } : {}),
+    }),
+  });
 
-    if (!response.ok) {
-      const errorBody = await response.text();
-      throw new Error(`Brevo API error (${response.status}): ${errorBody}`);
-    }
-    return true;
+  if (!response.ok) {
+    const errorBody = await response.text();
+    throw new Error(`Brevo API error (${response.status}): ${errorBody.slice(0, 200)}`);
   }
-
-  console.warn('⚠️ Email skipped: neither SMTP_USER/SMTP_PASSWORD nor BREVO_API_KEY is configured.');
-  return false;
 }
 
-function wrapEmailLayout(title: string, bodyHtml: string): string {
+function wrapEmailLayout(escapedTitle: string, bodyHtml: string): string {
   return `
     <div style="background:#FAF6F0;padding:24px;font-family:'Plus Jakarta Sans',Arial,sans-serif;color:#241D1A;">
       <div style="max-width:560px;margin:0 auto;background:#FFFDF9;border:1px solid #E6DDD0;border-radius:12px;padding:28px;">
         <p style="margin:0 0 8px;font-size:12px;letter-spacing:0.12em;text-transform:uppercase;color:#9E4F5B;font-weight:600;">
           Gift &amp; more • Ranoli, Sikar
         </p>
-        <h1 style="margin:0 0 16px;font-size:24px;color:#241D1A;">${title}</h1>
+        <h1 style="margin:0 0 16px;font-size:24px;color:#241D1A;">${escapedTitle}</h1>
         ${bodyHtml}
         <hr style="border:none;border-top:1px solid #E6DDD0;margin:24px 0 16px;" />
         <p style="margin:0;font-size:12px;color:#665851;">
@@ -94,6 +122,41 @@ function wrapEmailLayout(title: string, bodyHtml: string): string {
   `;
 }
 
+export function buildOrderConfirmationEmailHtml(params: {
+  customerName: string;
+  orderNumber: string;
+  totalAmount: number;
+  items: Array<{ nameSnapshot: string; quantity: number; lineTotal: number }>;
+  whatsappUrl: string;
+}): string {
+  const safeName = escapeHtml(params.customerName);
+  const safeOrderNumber = escapeHtml(params.orderNumber);
+  const safeWaUrl = escapeHtml(sanitizeSafeHttpUrl(params.whatsappUrl));
+
+  const itemsHtml = params.items
+    .map(
+      (i) =>
+        `<li style="margin:4px 0;">${escapeHtml(i.nameSnapshot)} &times; ${Number(i.quantity)} — <strong>Rs. ${Number(i.lineTotal)}</strong></li>`
+    )
+    .join('');
+
+  return wrapEmailLayout(
+    `Order Confirmed: ${safeOrderNumber}`,
+    `
+      <p style="margin:0 0 12px;font-size:14px;line-height:1.6;">
+        Hi ${safeName}, thank you for shopping with <strong>Gift &amp; more</strong>! Your Cash on Delivery order has been received.
+      </p>
+      <ul style="padding-left:18px;margin:0 0 16px;font-size:14px;">${itemsHtml}</ul>
+      <p style="margin:0 0 16px;font-size:15px;">
+        <strong>Total Payable on Delivery (COD): Rs. ${Number(params.totalAmount)}</strong>
+      </p>
+      <a href="${safeWaUrl}" style="display:inline-block;background:#3F6E4C;color:#FFFFFF;text-decoration:none;padding:10px 18px;border-radius:999px;font-size:13px;font-weight:600;">
+        Confirm on WhatsApp
+      </a>
+    `
+  );
+}
+
 export async function sendOrderConfirmationEmail(params: {
   to: string;
   customerName: string;
@@ -102,29 +165,7 @@ export async function sendOrderConfirmationEmail(params: {
   items: Array<{ nameSnapshot: string; quantity: number; lineTotal: number }>;
   whatsappUrl: string;
 }): Promise<void> {
-  const itemsHtml = params.items
-    .map(
-      (i) =>
-        `<li style="margin:4px 0;">${i.nameSnapshot} &times; ${i.quantity} — <strong>Rs. ${i.lineTotal}</strong></li>`
-    )
-    .join('');
-
-  const html = wrapEmailLayout(
-    `Order Confirmed: ${params.orderNumber}`,
-    `
-      <p style="margin:0 0 12px;font-size:14px;line-height:1.6;">
-        Hi ${params.customerName}, thank you for shopping with <strong>Gift &amp; more</strong>! Your Cash on Delivery order has been received.
-      </p>
-      <ul style="padding-left:18px;margin:0 0 16px;font-size:14px;">${itemsHtml}</ul>
-      <p style="margin:0 0 16px;font-size:15px;">
-        <strong>Total Payable on Delivery (COD): Rs. ${params.totalAmount}</strong>
-      </p>
-      <a href="${params.whatsappUrl}" style="display:inline-block;background:#3F6E4C;color:#FFFFFF;text-decoration:none;padding:10px 18px;border-radius:999px;font-size:13px;font-weight:600;">
-        Confirm on WhatsApp
-      </a>
-    `
-  );
-
+  const html = buildOrderConfirmationEmailHtml(params);
   await sendEmail({
     to: params.to,
     toName: params.customerName,
@@ -140,14 +181,19 @@ export async function sendOrderStatusEmail(params: {
   status: string;
   note?: string;
 }): Promise<void> {
+  const safeName = escapeHtml(params.customerName);
+  const safeOrderNumber = escapeHtml(params.orderNumber);
+  const safeStatus = escapeHtml(params.status.replace(/_/g, ' '));
+  const safeNote = params.note ? escapeHtml(params.note) : '';
+
   const html = wrapEmailLayout(
-    `Order Update: ${params.orderNumber}`,
+    `Order Update: ${safeOrderNumber}`,
     `
       <p style="margin:0 0 12px;font-size:14px;line-height:1.6;">
-        Hi ${params.customerName}, your order <strong>${params.orderNumber}</strong> status is now:
-        <strong style="color:#9E4F5B;text-transform:uppercase;">${params.status.replace(/_/g, ' ')}</strong>.
+        Hi ${safeName}, your order <strong>${safeOrderNumber}</strong> status is now:
+        <strong style="color:#9E4F5B;text-transform:uppercase;">${safeStatus}</strong>.
       </p>
-      ${params.note ? `<p style="margin:0 0 12px;font-size:14px;color:#665851;">Note: ${params.note}</p>` : ''}
+      ${safeNote ? `<p style="margin:0 0 12px;font-size:14px;color:#665851;">Note: ${safeNote}</p>` : ''}
     `
   );
 
@@ -169,12 +215,13 @@ export async function sendAdminNewOrderEmail(params: {
   const recipient = env.ADMIN_NOTIFICATION_EMAIL || env.ADMIN_SEED_EMAIL;
   if (!recipient) return;
 
+  const safeOrderNumber = escapeHtml(params.orderNumber);
   const html = wrapEmailLayout(
-    `New COD Order: ${params.orderNumber}`,
+    `New COD Order: ${safeOrderNumber}`,
     `
-      <p style="margin:0 0 8px;font-size:14px;"><strong>Customer:</strong> ${params.customerName} (${params.phone})</p>
-      <p style="margin:0 0 8px;font-size:14px;"><strong>City:</strong> ${params.city}</p>
-      <p style="margin:0 0 8px;font-size:14px;"><strong>COD Total:</strong> Rs. ${params.totalAmount}</p>
+      <p style="margin:0 0 8px;font-size:14px;"><strong>Customer:</strong> ${escapeHtml(params.customerName)} (${escapeHtml(params.phone)})</p>
+      <p style="margin:0 0 8px;font-size:14px;"><strong>City:</strong> ${escapeHtml(params.city)}</p>
+      <p style="margin:0 0 8px;font-size:14px;"><strong>COD Total:</strong> Rs. ${Number(params.totalAmount)}</p>
     `
   );
 
@@ -194,11 +241,12 @@ export async function sendAdminNewCustomRequestEmail(params: {
   const recipient = env.ADMIN_NOTIFICATION_EMAIL || env.ADMIN_SEED_EMAIL;
   if (!recipient) return;
 
+  const safeRequestNumber = escapeHtml(params.requestNumber);
   const html = wrapEmailLayout(
-    `New Custom Gift Request: ${params.requestNumber}`,
+    `New Custom Gift Request: ${safeRequestNumber}`,
     `
-      <p style="margin:0 0 8px;font-size:14px;"><strong>Customer:</strong> ${params.customerName} (${params.phone})</p>
-      <p style="margin:0 0 8px;font-size:14px;"><strong>Gift Type:</strong> ${params.giftType}</p>
+      <p style="margin:0 0 8px;font-size:14px;"><strong>Customer:</strong> ${escapeHtml(params.customerName)} (${escapeHtml(params.phone)})</p>
+      <p style="margin:0 0 8px;font-size:14px;"><strong>Gift Type:</strong> ${escapeHtml(params.giftType)}</p>
     `
   );
 
@@ -214,14 +262,16 @@ export async function sendAdminPasswordResetOtpEmail(params: {
   adminName: string;
   otp: string;
 }): Promise<void> {
+  const safeName = escapeHtml(params.adminName);
+  const safeOtp = escapeHtml(params.otp);
   const html = wrapEmailLayout(
     'Admin Password Reset Code',
     `
       <p style="margin:0 0 12px;font-size:14px;line-height:1.6;">
-        Hi ${params.adminName}, use the verification code below to reset your Gift &amp; more admin password. It expires in 15 minutes.
+        Hi ${safeName}, use the verification code below to reset your Gift &amp; more admin password. It expires in 15 minutes.
       </p>
       <p style="margin:16px 0;font-size:28px;font-weight:700;letter-spacing:0.2em;color:#9E4F5B;">
-        ${params.otp}
+        ${safeOtp}
       </p>
       <p style="margin:0;font-size:12px;color:#665851;">
         If you did not request this reset, you can safely ignore this email.

@@ -12,6 +12,7 @@ export interface IAdminUser extends Document {
   resetPasswordTokenHash?: string;
   resetPasswordExpiresAt?: Date;
   resetOtpAttempts: number;
+  resetOtpLastRequestedAt?: Date;
   createdAt: Date;
   updatedAt: Date;
 }
@@ -62,6 +63,10 @@ const adminUserSchema = new Schema<IAdminUser>(
     resetOtpAttempts: {
       type: Number,
       default: 0,
+      select: false,
+    },
+    resetOtpLastRequestedAt: {
+      type: Date,
       select: false,
     },
   },

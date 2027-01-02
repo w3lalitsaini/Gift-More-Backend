@@ -1,7 +1,11 @@
 import { Router } from 'express';
 import * as authController from '../controllers/auth.controller';
 import { authenticateAdmin } from '../middleware/auth.middleware';
-import { authRateLimiter } from '../middleware/rateLimit.middleware';
+import {
+  authRateLimiter,
+  forgotPasswordRateLimiter,
+  otpVerifyRateLimiter,
+} from '../middleware/rateLimit.middleware';
 import { validateRequest } from '../middleware/validate.middleware';
 import {
   forgotPasswordSchema,
@@ -21,13 +25,13 @@ router.post('/logout', authController.logout);
 router.get('/me', authenticateAdmin, authController.me);
 router.post(
   '/forgot-password',
-  authRateLimiter,
+  forgotPasswordRateLimiter,
   validateRequest({ body: forgotPasswordSchema }),
   authController.forgotPassword
 );
 router.post(
   '/reset-password',
-  authRateLimiter,
+  otpVerifyRateLimiter,
   validateRequest({ body: resetPasswordSchema }),
   authController.resetPassword
 );

@@ -315,13 +315,34 @@ export async function createCodOrder(input: CreateOrderInput): Promise<{
   }
 }
 
-export async function trackCustomerOrder(orderNumber: string, phone: string): Promise<Partial<IOrder>> {
+export interface PublicOrderTrackingDto {
+  orderNumber: string;
+  status: OrderStatus;
+  createdAt: Date;
+  items: Array<{
+    nameSnapshot: string;
+    imageSnapshot?: string;
+    quantity: number;
+    lineTotal: number;
+  }>;
+  subtotal: number;
+  deliveryCharge: number;
+  totalAmount: number;
+  statusHistory: Array<{
+    status: OrderStatus;
+    note?: string;
+    updatedAt: Date;
+  }>;
+}
+
+export async function trackCustomerOrder(
+  orderNumber: string,
+  phone: string
+): Promise<PublicOrderTrackingDto> {
   const order = await Order.findOne({
     orderNumber: orderNumber.trim().toUpperCase(),
     'customer.phone': phone.trim(),
-  }).select(
-    'orderNumber status statusHistory items.nameSnapshot items.quantity items.lineTotal items.customizationValues subtotal deliveryCharge totalAmount paymentMethod shippingAddress.city createdAt'
-  );
+  }).lean();
 
   if (!order) {
     throw new AppError(
@@ -330,7 +351,25 @@ export async function trackCustomerOrder(orderNumber: string, phone: string): Pr
     );
   }
 
-  return order;
+  return {
+    orderNumber: order.orderNumber,
+    status: order.status,
+    createdAt: order.createdAt,
+    items: order.items.map((item) => ({
+      nameSnapshot: item.nameSnapshot,
+      ...(item.imageSnapshot ? { imageSnapshot: item.imageSnapshot } : {}),
+      quantity: item.quantity,
+      lineTotal: item.lineTotal,
+    })),
+    subtotal: order.subtotal,
+    deliveryCharge: order.deliveryCharge,
+    totalAmount: order.totalAmount,
+    statusHistory: order.statusHistory.map((entry) => ({
+      status: entry.status,
+      ...(entry.note ? { note: entry.note } : {}),
+      updatedAt: entry.updatedAt,
+    })),
+  };
 }
 
 export async function listAdminOrders(filters: {

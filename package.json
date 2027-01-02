@@ -9,7 +9,7 @@
     "start": "node dist/server.js",
     "typecheck": "node node_modules/typescript/bin/tsc --noEmit",
     "seed:admin": "node node_modules/tsx/dist/cli.mjs src/scripts/seedAdmin.ts",
-    "seed:catalog": "node node_modules/tsx/dist/cli.mjs src/scripts/seedCatalog.ts",
+    "seed:demo": "node node_modules/tsx/dist/cli.mjs src/scripts/seedCatalog.ts",
     "test": "node node_modules/vitest/vitest.mjs run"
   },
   "keywords": [],

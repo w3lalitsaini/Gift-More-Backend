@@ -11,7 +11,7 @@ export function verifyCsrfOrigin(req: Request, _res: Response, next: NextFunctio
     return;
   }
 
-  // Only enforce origin check when an admin session cookie is present
+  // Enforce origin check whenever an admin session cookie is present
   const hasSessionCookie = Boolean(req.cookies?.[env.COOKIE_NAME]);
   if (!hasSessionCookie) {
     next();
@@ -37,11 +37,14 @@ export function verifyCsrfOrigin(req: Request, _res: Response, next: NextFunctio
         next(new AppError('Cross-origin request blocked', HTTP_STATUS.FORBIDDEN));
         return;
       }
+      next();
+      return;
     } catch {
       next(new AppError('Invalid referer header', HTTP_STATUS.FORBIDDEN));
       return;
     }
   }
 
-  next();
+  // Reject cookie-authenticated mutating requests with neither Origin nor Referer
+  next(new AppError('Missing request origin for authenticated mutation', HTTP_STATUS.FORBIDDEN));
 }
