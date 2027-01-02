@@ -79,9 +79,10 @@ beforeEach(async () => {
 });
 
 async function seedCategoryAndProduct(overrides: Partial<{ stock: number; price: number; isActive: boolean }> = {}) {
+  const uniqueSuffix = `${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
   const cat = await Category.create({
-    name: 'Mugs',
-    slug: `mugs-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+    name: `Mugs ${uniqueSuffix}`,
+    slug: `mugs-${uniqueSuffix}`,
     isActive: true,
   });
   const prod = await Product.create({
