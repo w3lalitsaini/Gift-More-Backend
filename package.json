@@ -5,7 +5,7 @@
   "main": "dist/server.js",
   "scripts": {
     "dev": "node node_modules/tsx/dist/cli.mjs watch src/server.ts",
-    "build": "node node_modules/typescript/bin/tsc",
+    "build": "node node_modules/typescript/bin/tsc -p tsconfig.build.json",
     "start": "node dist/server.js",
     "typecheck": "node node_modules/typescript/bin/tsc --noEmit",
     "seed:demo": "node node_modules/tsx/dist/cli.mjs src/scripts/seedCatalog.ts",
@@ -18,6 +18,14 @@
   "license": "ISC",
   "type": "commonjs",
   "dependencies": {
+    "@types/bcryptjs": "^2.4.6",
+    "@types/cookie-parser": "^1.4.10",
+    "@types/cors": "^2.8.19",
+    "@types/express": "^5.0.6",
+    "@types/jsonwebtoken": "^9.0.10",
+    "@types/multer": "^2.3.0",
+    "@types/node": "^26.6.12",
+    "@types/nodemailer": "^8.0.2",
     "bcryptjs": "^3.0.3",
     "cloudinary": "^2.12.1",
     "cookie-parser": "^1.4.7",
@@ -30,22 +38,14 @@
     "mongoose": "^9.14.1",
     "multer": "^2.5.0",
     "nodemailer": "^11.4.1",
+    "typescript": "^7.1.2",
     "zod": "^4.6.7"
   },
   "devDependencies": {
-    "@types/bcryptjs": "^2.4.6",
-    "@types/cookie-parser": "^1.4.10",
-    "@types/cors": "^2.8.19",
-    "@types/express": "^5.0.6",
-    "@types/jsonwebtoken": "^9.0.10",
-    "@types/multer": "^2.3.0",
-    "@types/node": "^26.6.12",
-    "@types/nodemailer": "^8.0.2",
     "@types/supertest": "^7.2.1",
     "mongodb-memory-server": "^12.1.0",
     "supertest": "^7.3.2",
     "tsx": "^4.23.18",
-    "typescript": "^7.1.2",
     "vitest": "^5.1.2"
   }
 }
