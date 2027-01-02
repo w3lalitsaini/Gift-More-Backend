@@ -14,7 +14,7 @@ declare global {
   }
 }
 
-export async function authenticateAdmin(
+export async function authenticateUser(
   req: Request,
   _res: Response,
   next: NextFunction
@@ -27,28 +27,21 @@ export async function authenticateAdmin(
     }
 
     const decoded = verifyAdminToken(token);
-    const admin = await AdminUser.findById(decoded.sub).select('isActive role email tokenVersion');
+    const user = await AdminUser.findById(decoded.sub).select('isActive role email tokenVersion');
 
-    if (!admin || !admin.isActive) {
-      throw new AppError('Admin account is inactive or not found', HTTP_STATUS.UNAUTHORIZED);
+    if (!user || !user.isActive) {
+      throw new AppError('Account is inactive or not found', HTTP_STATUS.UNAUTHORIZED);
     }
 
-    if (admin.role !== ADMIN_ROLES.OWNER && admin.role !== ADMIN_ROLES.MANAGER) {
-      throw new AppError(
-        'Admin privileges required. Please ask an owner to promote your role.',
-        HTTP_STATUS.FORBIDDEN
-      );
-    }
-
-    if ((decoded.tokenVersion ?? 0) !== (admin.tokenVersion ?? 0)) {
+    if ((decoded.tokenVersion ?? 0) !== (user.tokenVersion ?? 0)) {
       throw new AppError('Session has been invalidated. Please sign in again.', HTTP_STATUS.UNAUTHORIZED);
     }
 
     req.admin = {
-      sub: admin._id.toString(),
-      email: admin.email,
-      role: admin.role,
-      tokenVersion: admin.tokenVersion ?? 0,
+      sub: user._id.toString(),
+      email: user.email,
+      role: user.role,
+      tokenVersion: user.tokenVersion ?? 0,
     };
 
     next();
@@ -59,6 +52,32 @@ export async function authenticateAdmin(
     }
     next(new AppError('Invalid or expired authentication token', HTTP_STATUS.UNAUTHORIZED));
   }
+}
+
+export async function authenticateAdmin(
+  req: Request,
+  res: Response,
+  next: NextFunction
+): Promise<void> {
+  await authenticateUser(req, res, (err?: unknown) => {
+    if (err) {
+      next(err);
+      return;
+    }
+    if (
+      !req.admin ||
+      (req.admin.role !== ADMIN_ROLES.OWNER && req.admin.role !== ADMIN_ROLES.MANAGER)
+    ) {
+      next(
+        new AppError(
+          'Admin privileges required. Please ask an owner to promote your role.',
+          HTTP_STATUS.FORBIDDEN
+        )
+      );
+      return;
+    }
+    next();
+  });
 }
 
 export function requireRole(...allowedRoles: AdminRole[]) {

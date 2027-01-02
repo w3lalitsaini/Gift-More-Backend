@@ -53,13 +53,6 @@ export async function loginAdmin(email: string, password: string): Promise<{
     throw new AppError('Invalid email or password', HTTP_STATUS.UNAUTHORIZED);
   }
 
-  if (admin.role !== ADMIN_ROLES.OWNER && admin.role !== ADMIN_ROLES.MANAGER) {
-    throw new AppError(
-      'Your account is pending admin role approval.',
-      HTTP_STATUS.FORBIDDEN
-    );
-  }
-
   admin.lastLoginAt = new Date();
   await admin.save();
 

@@ -1,6 +1,6 @@
 import { Router } from 'express';
 import * as authController from '../controllers/auth.controller';
-import { authenticateAdmin } from '../middleware/auth.middleware';
+import { authenticateUser } from '../middleware/auth.middleware';
 import {
   authRateLimiter,
   forgotPasswordRateLimiter,
@@ -30,7 +30,7 @@ router.post(
   authController.login
 );
 router.post('/logout', authController.logout);
-router.get('/me', authenticateAdmin, authController.me);
+router.get('/me', authenticateUser, authController.me);
 router.post(
   '/forgot-password',
   forgotPasswordRateLimiter,

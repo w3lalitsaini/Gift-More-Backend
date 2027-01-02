@@ -63,7 +63,7 @@ export function errorHandler(
     message = err.message;
   }
 
-  if (env.NODE_ENV === 'development') {
+  if (env.NODE_ENV === 'development' && statusCode >= 500) {
     console.error('API Error:', err);
   }
 
