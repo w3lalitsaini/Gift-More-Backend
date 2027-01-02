@@ -449,13 +449,17 @@ export async function updateOrderStatus(
         throw new AppError('Order not found', HTTP_STATUS.NOT_FOUND);
       }
 
-      if (
-        order.status === status &&
-        order.status !== ORDER_STATUS.CANCELLED &&
-        adminNote === undefined
-      ) {
-        updatedOrder = order;
-        return;
+      if (order.status === status) {
+        if (order.status === ORDER_STATUS.CANCELLED && adminNote === undefined) {
+          throw new AppError(
+            'Invalid order status transition from "cancelled" to "cancelled"',
+            HTTP_STATUS.BAD_REQUEST
+          );
+        }
+        if (adminNote === undefined) {
+          updatedOrder = order;
+          return;
+        }
       }
 
       if (order.status !== status) {
