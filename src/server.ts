@@ -8,8 +8,8 @@ async function startServer(): Promise<void> {
   configureCloudinary();
 
   const app = createApp();
-  const server = app.listen(env.PORT, () => {
-    console.log(`🚀 Gift & more API running on http://localhost:${env.PORT} (${env.NODE_ENV})`);
+  const server = app.listen(env.PORT, '0.0.0.0', () => {
+    console.log(`🚀 Gift & more API running on http://0.0.0.0:${env.PORT} (${env.NODE_ENV})`);
   });
 
   const shutdown = async (signal: string): Promise<void> => {

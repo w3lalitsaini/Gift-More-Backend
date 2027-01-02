@@ -9,8 +9,8 @@
     "start": "node dist/server.js",
     "typecheck": "node node_modules/typescript/bin/tsc --noEmit",
     "seed:demo": "node node_modules/tsx/dist/cli.mjs src/scripts/seedCatalog.ts",
-    "test": "node node_modules/vitest/vitest.mjs run src/tests/api.test.ts src/tests/security-and-logic.test.ts",
-    "test:unit": "node node_modules/vitest/vitest.mjs run src/tests/api.test.ts src/tests/security-and-logic.test.ts",
+    "test": "node node_modules/vitest/vitest.mjs run src/tests/api.test.ts src/tests/security-and-logic.test.ts src/tests/env.test.ts",
+    "test:unit": "node node_modules/vitest/vitest.mjs run src/tests/api.test.ts src/tests/security-and-logic.test.ts src/tests/env.test.ts",
     "test:integration": "node node_modules/vitest/vitest.mjs run src/tests/integration.mongo.test.ts"
   },
   "keywords": [],
