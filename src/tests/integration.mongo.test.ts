@@ -4,6 +4,14 @@ import type { NextFunction, Request, Response } from 'express';
 import { MongoMemoryReplSet } from 'mongodb-memory-server';
 import mongoose from 'mongoose';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+
+vi.hoisted(() => {
+  process.env.NODE_ENV = 'test';
+  process.env.MONGODB_URI = 'mongodb://localhost:27017/gift_and_more_test';
+  process.env.JWT_SECRET = 'integration_test_secret_at_least_32_characters_long';
+  process.env.CLIENT_URL = 'http://localhost:5173';
+});
+
 import { ADMIN_ROLES } from '../constants/roles';
 import { authenticateAdmin, requireRole } from '../middleware/auth.middleware';
 import { AdminUser } from '../models/AdminUser.model';

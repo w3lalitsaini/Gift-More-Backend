@@ -9,6 +9,11 @@ on:
 jobs:
   verify:
     runs-on: ubuntu-latest
+    env:
+      NODE_ENV: test
+      MONGODB_URI: mongodb://localhost:27017/gift_and_more_test
+      JWT_SECRET: ci_test_secret_at_least_32_characters_long_12345
+      CLIENT_URL: http://localhost:5173
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
