@@ -27,11 +27,17 @@ import { archiveProduct, listProducts, restoreProduct } from '../services/produc
 import * as uploadService from '../services/upload.service';
 import { signAdminToken } from '../utils/jwt';
 
-let replSet: MongoMemoryReplSet;
+let replSet: MongoMemoryReplSet | undefined;
 
 beforeAll(async () => {
   process.env.NODE_ENV = 'test';
   process.env.JWT_SECRET = 'integration_test_secret_at_least_32_characters_long';
+
+  const externalUri = process.env.MONGO_TEST_URI;
+  if (externalUri) {
+    await mongoose.connect(externalUri);
+    return;
+  }
 
   replSet = await MongoMemoryReplSet.create({
     replSet: { count: 1, storageEngine: 'wiredTiger' },
