@@ -1,6 +1,7 @@
 import { Router } from 'express';
 import * as productController from '../controllers/product.controller';
-import { authenticateAdmin } from '../middleware/auth.middleware';
+import { ADMIN_ROLES } from '../constants/roles';
+import { authenticateAdmin, requireRole } from '../middleware/auth.middleware';
 import { validateRequest } from '../middleware/validate.middleware';
 import { mongoIdParamSchema, slugParamSchema } from '../validators/category.validator';
 import {
@@ -8,6 +9,7 @@ import {
   listProductsQuerySchema,
   updateProductSchema,
   updateStockSchema,
+  validateCartSchema,
 } from '../validators/product.validator';
 
 export const publicProductRouter = Router();
@@ -15,6 +17,11 @@ publicProductRouter.get(
   '/',
   validateRequest({ query: listProductsQuerySchema }),
   productController.getPublicProducts
+);
+publicProductRouter.post(
+  '/validate-cart',
+  validateRequest({ body: validateCartSchema }),
+  productController.validateCart
 );
 publicProductRouter.get(
   '/:slug',
@@ -46,6 +53,7 @@ adminProductRouter.patch(
 );
 adminProductRouter.delete(
   '/:id',
+  requireRole(ADMIN_ROLES.OWNER),
   validateRequest({ params: mongoIdParamSchema }),
   productController.deleteProduct
 );

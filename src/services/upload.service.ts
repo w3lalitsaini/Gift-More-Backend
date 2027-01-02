@@ -13,10 +13,35 @@ function ensureCloudinaryConfigured(): void {
   }
 }
 
+function hasValidImageMagicBytes(buffer: Buffer): boolean {
+  if (buffer.length < 12) return false;
+  // JPEG: FF D8 FF
+  const isJpeg = buffer[0] === 0xff && buffer[1] === 0xd8 && buffer[2] === 0xff;
+  // PNG: 89 50 4E 47 0D 0A 1A 0A
+  const isPng =
+    buffer[0] === 0x89 &&
+    buffer[1] === 0x50 &&
+    buffer[2] === 0x4e &&
+    buffer[3] === 0x47;
+  // WebP: RIFF....WEBP
+  const isWebp =
+    buffer.subarray(0, 4).toString('ascii') === 'RIFF' &&
+    buffer.subarray(8, 12).toString('ascii') === 'WEBP';
+
+  return isJpeg || isPng || isWebp;
+}
+
 export async function uploadImageBuffer(
   buffer: Buffer,
   folder: 'gift_and_more/products' | 'gift_and_more/custom-requests'
 ): Promise<{ url: string; publicId: string }> {
+  if (!hasValidImageMagicBytes(buffer)) {
+    throw new AppError(
+      'Invalid image file signature. Only genuine JPG, PNG, and WebP images are allowed.',
+      HTTP_STATUS.BAD_REQUEST
+    );
+  }
+
   ensureCloudinaryConfigured();
 
   const result = await new Promise<UploadApiResponse>((resolve, reject) => {
@@ -44,6 +69,9 @@ export async function uploadImageBuffer(
 }
 
 export async function deleteCloudinaryImage(publicId: string): Promise<void> {
+  if (!publicId || publicId.startsWith('seed/')) {
+    return;
+  }
   ensureCloudinaryConfigured();
   await cloudinary.uploader.destroy(publicId);
 }

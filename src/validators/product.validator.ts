@@ -53,6 +53,18 @@ export const updateStockSchema = z.object({
   stock: z.number().int().min(0, 'Stock cannot be negative'),
 });
 
+export const validateCartSchema = z.object({
+  items: z
+    .array(
+      z.object({
+        productId: z.string().regex(/^[0-9a-fA-F]{24}$/, 'Invalid product ID'),
+        quantity: z.number().int().min(1).max(50),
+      })
+    )
+    .min(1)
+    .max(50),
+});
+
 export const listProductsQuerySchema = z.object({
   search: z.string().optional(),
   category: z.string().optional(),

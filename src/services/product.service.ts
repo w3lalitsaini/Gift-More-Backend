@@ -4,6 +4,7 @@ import { Category } from '../models/Category.model';
 import { IProduct, Product } from '../models/Product.model';
 import { AppError } from '../utils/AppError';
 import { slugify } from '../utils/slugify';
+import { deleteCloudinaryImage } from './upload.service';
 
 export interface ProductQueryFilters {
   search?: string;
@@ -137,6 +138,34 @@ export async function updateProduct(
   id: string,
   data: Record<string, unknown>
 ): Promise<IProduct> {
+  const existing = await Product.findById(id);
+  if (!existing) {
+    throw new AppError('Product not found', HTTP_STATUS.NOT_FOUND);
+  }
+
+  const nextPricingType =
+    (data.pricingType as 'fixed' | 'price_on_request' | undefined) ?? existing.pricingType;
+  const nextPrice = data.price !== undefined ? Number(data.price) : existing.price;
+  const nextCompareAt =
+    data.compareAtPrice !== undefined ? Number(data.compareAtPrice) : existing.compareAtPrice;
+
+  if (nextPricingType === 'fixed' && (typeof nextPrice !== 'number' || Number.isNaN(nextPrice))) {
+    throw new AppError('Price is required when pricingType is fixed', HTTP_STATUS.BAD_REQUEST);
+  }
+
+  if (
+    nextPricingType === 'fixed' &&
+    typeof nextPrice === 'number' &&
+    typeof nextCompareAt === 'number' &&
+    nextCompareAt > 0 &&
+    nextCompareAt < nextPrice
+  ) {
+    throw new AppError(
+      'Compare-at price must be greater than or equal to selling price',
+      HTTP_STATUS.BAD_REQUEST
+    );
+  }
+
   const updatePayload = { ...data };
   if (data.slug) {
     updatePayload.slug = slugify(String(data.slug));
@@ -160,6 +189,38 @@ export async function updateProduct(
   return updated;
 }
 
+export async function validateCartItems(
+  items: Array<{ productId: string; quantity: number }>
+) {
+  const ids = items.map((i) => i.productId);
+  const products = await Product.find({ _id: { $in: ids } }).select(
+    'name slug price stock isActive pricingType images'
+  );
+  const map = new Map(products.map((p) => [p._id.toString(), p]));
+
+  return items.map((reqItem) => {
+    const prod = map.get(reqItem.productId);
+    if (!prod || !prod.isActive || prod.pricingType !== 'fixed' || typeof prod.price !== 'number') {
+      return {
+        productId: reqItem.productId,
+        available: false,
+        reason: 'Product is no longer available for COD checkout',
+      };
+    }
+
+    return {
+      productId: prod._id.toString(),
+      available: prod.stock > 0,
+      name: prod.name,
+      slug: prod.slug,
+      unitPrice: prod.price,
+      maxStock: prod.stock,
+      image: prod.images[0]?.url,
+      adjustedQuantity: Math.min(reqItem.quantity, prod.stock),
+    };
+  });
+}
+
 export async function updateProductStock(id: string, stock: number): Promise<IProduct> {
   const updated = await Product.findByIdAndUpdate(
     id,
@@ -177,5 +238,11 @@ export async function deleteProduct(id: string): Promise<void> {
   const deleted = await Product.findByIdAndDelete(id);
   if (!deleted) {
     throw new AppError('Product not found', HTTP_STATUS.NOT_FOUND);
+  }
+
+  for (const img of deleted.images ?? []) {
+    void deleteCloudinaryImage(img.publicId).catch((err) =>
+      console.error('Cloudinary cleanup failed for product image:', err)
+    );
   }
 }

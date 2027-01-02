@@ -3,6 +3,7 @@ import cors from 'cors';
 import express from 'express';
 import helmet from 'helmet';
 import { env } from './config/env';
+import { verifyCsrfOrigin } from './middleware/csrf.middleware';
 import { errorHandler, notFoundHandler } from './middleware/error.middleware';
 import { globalRateLimiter } from './middleware/rateLimit.middleware';
 import { sanitizeInput } from './middleware/sanitize.middleware';
@@ -26,6 +27,7 @@ export function createApp(): express.Application {
   app.use(express.json({ limit: '1mb' }));
   app.use(express.urlencoded({ extended: true, limit: '1mb' }));
   app.use(cookieParser());
+  app.use(verifyCsrfOrigin);
   app.use(sanitizeInput);
 
   app.use('/api/v1', apiRouter);

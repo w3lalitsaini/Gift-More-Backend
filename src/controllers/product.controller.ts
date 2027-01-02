@@ -56,3 +56,12 @@ export const deleteProduct = asyncHandler(async (req: Request, res: Response) =>
     data: null,
   });
 });
+
+export const validateCart = asyncHandler(async (req: Request, res: Response) => {
+  const { items } = req.body as { items: Array<{ productId: string; quantity: number }> };
+  const validated = await productService.validateCartItems(items);
+  res.status(HTTP_STATUS.OK).json({
+    success: true,
+    data: validated,
+  });
+});

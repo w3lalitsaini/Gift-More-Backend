@@ -3,6 +3,7 @@ import { env } from '../config/env';
 import { HTTP_STATUS } from '../constants/httpStatus';
 import * as authService from '../services/auth.service';
 import { asyncHandler } from '../utils/asyncHandler';
+import { verifyAdminToken } from '../utils/jwt';
 
 const SEVEN_DAYS_MS = 7 * 24 * 60 * 60 * 1000;
 
@@ -25,7 +26,17 @@ export const login = asyncHandler(async (req: Request, res: Response) => {
   });
 });
 
-export const logout = asyncHandler(async (_req: Request, res: Response) => {
+export const logout = asyncHandler(async (req: Request, res: Response) => {
+  const token = req.cookies?.[env.COOKIE_NAME] as string | undefined;
+  if (token) {
+    try {
+      const decoded = verifyAdminToken(token);
+      await authService.revokeAdminSessions(decoded.sub);
+    } catch {
+      // Ignore invalid token during logout
+    }
+  }
+
   const isProd = env.NODE_ENV === 'production';
   res.clearCookie(env.COOKIE_NAME, {
     httpOnly: true,

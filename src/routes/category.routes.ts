@@ -1,6 +1,7 @@
 import { Router } from 'express';
 import * as categoryController from '../controllers/category.controller';
-import { authenticateAdmin } from '../middleware/auth.middleware';
+import { ADMIN_ROLES } from '../constants/roles';
+import { authenticateAdmin, requireRole } from '../middleware/auth.middleware';
 import { validateRequest } from '../middleware/validate.middleware';
 import {
   createCategorySchema,
@@ -32,6 +33,7 @@ adminCategoryRouter.put(
 );
 adminCategoryRouter.delete(
   '/:id',
+  requireRole(ADMIN_ROLES.OWNER),
   validateRequest({ params: mongoIdParamSchema }),
   categoryController.deleteCategory
 );

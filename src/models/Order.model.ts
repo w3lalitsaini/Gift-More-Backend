@@ -46,6 +46,7 @@ export interface IOrder extends Document {
   customerNote?: string;
   adminNote?: string;
   whatsappShared: boolean;
+  idempotencyKey?: string;
   createdAt: Date;
   updatedAt: Date;
 }
@@ -124,6 +125,7 @@ const orderSchema = new Schema<IOrder>(
     customerNote: { type: String, trim: true },
     adminNote: { type: String, trim: true },
     whatsappShared: { type: Boolean, default: false },
+    idempotencyKey: { type: String, trim: true, unique: true, sparse: true },
   },
   {
     timestamps: true,

@@ -3,6 +3,7 @@ import { Category, ICategory } from '../models/Category.model';
 import { Product } from '../models/Product.model';
 import { AppError } from '../utils/AppError';
 import { slugify } from '../utils/slugify';
+import { deleteCloudinaryImage } from './upload.service';
 
 export async function listPublicCategories(): Promise<ICategory[]> {
   return Category.find({ isActive: true }).sort({ displayOrder: 1, name: 1 });
@@ -82,5 +83,11 @@ export async function deleteCategory(id: string): Promise<void> {
   const deleted = await Category.findByIdAndDelete(id);
   if (!deleted) {
     throw new AppError('Category not found', HTTP_STATUS.NOT_FOUND);
+  }
+
+  if (deleted.image?.publicId) {
+    void deleteCloudinaryImage(deleted.image.publicId).catch((err) =>
+      console.error('Cloudinary cleanup failed for category image:', err)
+    );
   }
 }

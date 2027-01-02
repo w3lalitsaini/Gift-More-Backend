@@ -32,6 +32,7 @@ export const createOrderSchema = z.object({
     )
     .min(1, 'Order must contain at least one item'),
   customerNote: z.string().max(500).optional(),
+  idempotencyKey: z.string().min(8).max(80).optional(),
 });
 
 export const trackOrderSchema = z.object({

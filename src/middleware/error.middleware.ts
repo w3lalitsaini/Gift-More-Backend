@@ -56,6 +56,9 @@ export function errorHandler(
   ) {
     statusCode = HTTP_STATUS.CONFLICT;
     message = 'Duplicate value violates unique constraint';
+  } else if (err instanceof SyntaxError && 'body' in err) {
+    statusCode = HTTP_STATUS.BAD_REQUEST;
+    message = 'Malformed JSON request body';
   } else if (err instanceof Error) {
     message = err.message;
   }

@@ -1,8 +1,12 @@
 import crypto from 'crypto';
 import { HTTP_STATUS } from '../constants/httpStatus';
-import { ORDER_STATUS, OrderStatus } from '../constants/orderStatus';
+import {
+  ALLOWED_ORDER_TRANSITIONS,
+  ORDER_STATUS,
+  OrderStatus,
+} from '../constants/orderStatus';
 import { IOrder, IOrderItem, Order } from '../models/Order.model';
-import { Product } from '../models/Product.model';
+import { IProduct, Product } from '../models/Product.model';
 import { AppError } from '../utils/AppError';
 import { buildOrderWhatsAppUrl } from '../utils/whatsapp';
 import {
@@ -32,12 +36,90 @@ export interface CreateOrderInput {
     customizationValues?: Record<string, string>;
   }>;
   customerNote?: string;
+  idempotencyKey?: string;
 }
 
 function generateOrderNumber(): string {
   const year = new Date().getFullYear();
   const suffix = crypto.randomInt(100000, 999999);
   return `GM-${year}-${suffix}`;
+}
+
+function validateAndSanitizeCustomizations(
+  product: IProduct,
+  provided?: Record<string, string>
+): Record<string, string> | undefined {
+  if (!product.isCustomizable || product.customizationFields.length === 0) {
+    return undefined;
+  }
+
+  const inputMap = provided ?? {};
+  const sanitized: Record<string, string> = {};
+
+  for (const field of product.customizationFields) {
+    const rawVal = inputMap[field.label];
+    const trimmed = typeof rawVal === 'string' ? rawVal.trim() : '';
+
+    if (field.required && !trimmed) {
+      throw new AppError(
+        `Customization field "${field.label}" is required for "${product.name}"`,
+        HTTP_STATUS.BAD_REQUEST
+      );
+    }
+
+    if (!trimmed) continue;
+
+    if (field.maxLength && trimmed.length > field.maxLength) {
+      throw new AppError(
+        `"${field.label}" for "${product.name}" exceeds maximum length of ${field.maxLength}`,
+        HTTP_STATUS.BAD_REQUEST
+      );
+    }
+
+    if (
+      field.type === 'select' &&
+      field.options &&
+      field.options.length > 0 &&
+      !field.options.includes(trimmed)
+    ) {
+      throw new AppError(
+        `Invalid option selected for "${field.label}" on "${product.name}"`,
+        HTTP_STATUS.BAD_REQUEST
+      );
+    }
+
+    sanitized[field.label] = trimmed;
+  }
+
+  return Object.keys(sanitized).length > 0 ? sanitized : undefined;
+}
+
+async function createOrderWithRetry(
+  orderPayload: Record<string, unknown>
+): Promise<IOrder> {
+  const maxAttempts = 5;
+  for (let attempt = 1; attempt <= maxAttempts; attempt++) {
+    try {
+      return await Order.create({
+        ...orderPayload,
+        orderNumber: generateOrderNumber(),
+      });
+    } catch (error) {
+      const isDuplicateOrderNumber =
+        typeof error === 'object' &&
+        error !== null &&
+        'code' in error &&
+        (error as { code?: number }).code === 11000 &&
+        'keyPattern' in error &&
+        Boolean((error as { keyPattern?: Record<string, unknown> }).keyPattern?.orderNumber);
+
+      if (isDuplicateOrderNumber && attempt < maxAttempts) {
+        continue;
+      }
+      throw error;
+    }
+  }
+  throw new AppError('Could not generate a unique order number', HTTP_STATUS.INTERNAL_SERVER_ERROR);
 }
 
 export async function createCodOrder(input: CreateOrderInput): Promise<{
@@ -60,6 +142,39 @@ export async function createCodOrder(input: CreateOrderInput): Promise<{
     );
   }
 
+  // Prevent duplicate submission if client retries with same idempotencyKey
+  if (input.idempotencyKey) {
+    const existingOrder = await Order.findOne({ idempotencyKey: input.idempotencyKey });
+    if (existingOrder) {
+      const formattedAddress = [
+        existingOrder.shippingAddress.line1,
+        existingOrder.shippingAddress.landmark,
+        existingOrder.shippingAddress.city,
+        existingOrder.shippingAddress.state,
+        existingOrder.shippingAddress.pincode,
+      ]
+        .filter(Boolean)
+        .join(', ');
+
+      const whatsappUrl = buildOrderWhatsAppUrl({
+        orderNumber: existingOrder.orderNumber,
+        customerName: existingOrder.customer.name,
+        phone: existingOrder.customer.phone,
+        address: formattedAddress,
+        items: existingOrder.items.map((item) => ({
+          name: item.nameSnapshot,
+          quantity: item.quantity,
+          lineTotal: item.lineTotal,
+          customizationValues: item.customizationValues,
+        })),
+        totalAmount: existingOrder.totalAmount,
+        storeWhatsappNumber: settings.whatsappNumber,
+      });
+
+      return { order: existingOrder, whatsappUrl };
+    }
+  }
+
   const decremented: Array<{ productId: string; quantity: number }> = [];
   const orderItems: IOrderItem[] = [];
   let subtotal = 0;
@@ -79,20 +194,11 @@ export async function createCodOrder(input: CreateOrderInput): Promise<{
         );
       }
 
-      // Validate required customization fields if product is customizable
-      if (product.isCustomizable && product.customizationFields.length > 0) {
-        const provided = requestedItem.customizationValues ?? {};
-        for (const field of product.customizationFields) {
-          if (field.required && (!provided[field.label] || !provided[field.label].trim())) {
-            throw new AppError(
-              `Customization field "${field.label}" is required for "${product.name}"`,
-              HTTP_STATUS.BAD_REQUEST
-            );
-          }
-        }
-      }
+      const sanitizedCustomizations = validateAndSanitizeCustomizations(
+        product,
+        requestedItem.customizationValues
+      );
 
-      // Atomic stock check & decrement
       const updatedProduct = await Product.findOneAndUpdate(
         { _id: product._id, stock: { $gte: requestedItem.quantity }, isActive: true },
         { $inc: { stock: -requestedItem.quantity } },
@@ -122,7 +228,7 @@ export async function createCodOrder(input: CreateOrderInput): Promise<{
         unitPrice,
         quantity: requestedItem.quantity,
         lineTotal,
-        customizationValues: requestedItem.customizationValues,
+        customizationValues: sanitizedCustomizations,
       });
     }
 
@@ -130,8 +236,7 @@ export async function createCodOrder(input: CreateOrderInput): Promise<{
       subtotal >= settings.freeDeliveryThreshold ? 0 : settings.deliveryCharge;
     const totalAmount = subtotal + deliveryCharge;
 
-    const order = await Order.create({
-      orderNumber: generateOrderNumber(),
+    const order = await createOrderWithRetry({
       customer: input.customer,
       shippingAddress: input.shippingAddress,
       items: orderItems,
@@ -148,6 +253,7 @@ export async function createCodOrder(input: CreateOrderInput): Promise<{
         },
       ],
       customerNote: input.customerNote,
+      ...(input.idempotencyKey ? { idempotencyKey: input.idempotencyKey } : {}),
     });
 
     const formattedAddress = [
@@ -175,7 +281,6 @@ export async function createCodOrder(input: CreateOrderInput): Promise<{
       storeWhatsappNumber: settings.whatsappNumber,
     });
 
-    // Non-blocking email notifications
     if (order.customer.email) {
       void sendOrderConfirmationEmail({
         to: order.customer.email,
@@ -201,7 +306,6 @@ export async function createCodOrder(input: CreateOrderInput): Promise<{
 
     return { order, whatsappUrl };
   } catch (error) {
-    // Rollback stock decrements if any step failed before order creation
     for (const item of decremented) {
       await Product.findByIdAndUpdate(item.productId, {
         $inc: { stock: item.quantity },
@@ -211,11 +315,13 @@ export async function createCodOrder(input: CreateOrderInput): Promise<{
   }
 }
 
-export async function trackCustomerOrder(orderNumber: string, phone: string): Promise<IOrder> {
+export async function trackCustomerOrder(orderNumber: string, phone: string): Promise<Partial<IOrder>> {
   const order = await Order.findOne({
     orderNumber: orderNumber.trim().toUpperCase(),
     'customer.phone': phone.trim(),
-  }).select('-adminNote');
+  }).select(
+    'orderNumber status statusHistory items.nameSnapshot items.quantity items.lineTotal items.customizationValues subtotal deliveryCharge totalAmount paymentMethod shippingAddress.city createdAt'
+  );
 
   if (!order) {
     throw new AppError(
@@ -288,7 +394,46 @@ export async function updateOrderStatus(
     throw new AppError('Order not found', HTTP_STATUS.NOT_FOUND);
   }
 
-  // Restore stock if transitioning to cancelled from a non-cancelled status
+  if (order.status === status && adminNote === undefined) {
+    return order;
+  }
+
+  if (order.status !== status) {
+    const allowedNext = ALLOWED_ORDER_TRANSITIONS[order.status] ?? [];
+    if (!allowedNext.includes(status)) {
+      throw new AppError(
+        `Invalid order status transition from "${order.status}" to "${status}"`,
+        HTTP_STATUS.BAD_REQUEST
+      );
+    }
+  }
+
+  const historyEntry = {
+    status,
+    note: note || `Status updated to ${status}`,
+    updatedAt: new Date(),
+  };
+
+  // Atomic status transition guard prevents concurrent double-cancellation stock inflation
+  const updatedOrder = await Order.findOneAndUpdate(
+    { _id: id, status: order.status },
+    {
+      $set: {
+        status,
+        ...(adminNote !== undefined ? { adminNote } : {}),
+      },
+      ...(order.status !== status ? { $push: { statusHistory: historyEntry } } : {}),
+    },
+    { new: true }
+  );
+
+  if (!updatedOrder) {
+    throw new AppError(
+      'Order status changed concurrently. Please refresh and try again.',
+      HTTP_STATUS.CONFLICT
+    );
+  }
+
   if (status === ORDER_STATUS.CANCELLED && order.status !== ORDER_STATUS.CANCELLED) {
     for (const item of order.items) {
       await Product.findByIdAndUpdate(item.product, {
@@ -297,27 +442,15 @@ export async function updateOrderStatus(
     }
   }
 
-  order.status = status;
-  if (adminNote !== undefined) {
-    order.adminNote = adminNote;
-  }
-  order.statusHistory.push({
-    status,
-    note: note || `Status updated to ${status}`,
-    updatedAt: new Date(),
-  });
-
-  await order.save();
-
-  if (order.customer.email) {
+  if (updatedOrder.customer.email && order.status !== status) {
     void sendOrderStatusEmail({
-      to: order.customer.email,
-      customerName: order.customer.name,
-      orderNumber: order.orderNumber,
+      to: updatedOrder.customer.email,
+      customerName: updatedOrder.customer.name,
+      orderNumber: updatedOrder.orderNumber,
       status,
       note,
     }).catch((err) => console.error('Order status email failed:', err));
   }
 
-  return order;
+  return updatedOrder;
 }

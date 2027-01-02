@@ -6,6 +6,7 @@ export interface AdminJwtPayload {
   sub: string;
   email: string;
   role: AdminRole;
+  tokenVersion: number;
 }
 
 export function signAdminToken(payload: AdminJwtPayload): string {
