@@ -36,13 +36,21 @@ beforeAll(async () => {
   const externalUri = process.env.MONGO_TEST_URI;
   if (externalUri) {
     await mongoose.connect(externalUri);
-    return;
+  } else {
+    replSet = await MongoMemoryReplSet.create({
+      replSet: { count: 1, storageEngine: 'wiredTiger' },
+    });
+    await mongoose.connect(replSet.getUri());
   }
 
-  replSet = await MongoMemoryReplSet.create({
-    replSet: { count: 1, storageEngine: 'wiredTiger' },
-  });
-  await mongoose.connect(replSet.getUri());
+  await Promise.all([
+    AdminUser.init(),
+    Category.init(),
+    Product.init(),
+    Order.init(),
+    CustomRequest.init(),
+    StoreSettings.init(),
+  ]);
 });
 
 afterAll(async () => {

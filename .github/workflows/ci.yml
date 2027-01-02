@@ -11,8 +11,8 @@ jobs:
     runs-on: ubuntu-latest
     env:
       NODE_ENV: test
-      MONGODB_URI: mongodb://127.0.0.1:27017/gift_and_more_test?replicaSet=rs0
-      MONGO_TEST_URI: mongodb://127.0.0.1:27017/gift_and_more_test?replicaSet=rs0
+      MONGODB_URI: mongodb://localhost:27017/gift_and_more_test?replicaSet=rs0
+      MONGO_TEST_URI: mongodb://localhost:27017/gift_and_more_test?replicaSet=rs0
       JWT_SECRET: ci_test_secret_at_least_32_characters_long_12345
       CLIENT_URL: http://localhost:5173
     steps:
