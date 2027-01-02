@@ -7,6 +7,21 @@ import { verifyAdminToken } from '../utils/jwt';
 
 const SEVEN_DAYS_MS = 7 * 24 * 60 * 60 * 1000;
 
+export const register = asyncHandler(async (req: Request, res: Response) => {
+  const { name, email, password } = req.body as {
+    name: string;
+    email: string;
+    password: string;
+  };
+  const user = await authService.registerUser(name, email, password);
+
+  res.status(HTTP_STATUS.CREATED).json({
+    success: true,
+    message: 'Account created. An owner must assign an admin role before you can sign in.',
+    data: { user },
+  });
+});
+
 export const login = asyncHandler(async (req: Request, res: Response) => {
   const { email, password } = req.body as { email: string; password: string };
   const result = await authService.loginAdmin(email, password);

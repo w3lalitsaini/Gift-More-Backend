@@ -51,6 +51,18 @@ adminProductRouter.patch(
   validateRequest({ params: mongoIdParamSchema, body: updateStockSchema }),
   productController.updateProductStock
 );
+adminProductRouter.patch(
+  '/:id/archive',
+  requireRole(ADMIN_ROLES.OWNER),
+  validateRequest({ params: mongoIdParamSchema }),
+  productController.deleteProduct
+);
+adminProductRouter.patch(
+  '/:id/restore',
+  requireRole(ADMIN_ROLES.OWNER),
+  validateRequest({ params: mongoIdParamSchema }),
+  productController.restoreProduct
+);
 adminProductRouter.delete(
   '/:id',
   requireRole(ADMIN_ROLES.OWNER),

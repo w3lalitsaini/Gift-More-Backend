@@ -1,7 +1,7 @@
 import { NextFunction, Request, Response } from 'express';
 import { env } from '../config/env';
 import { HTTP_STATUS } from '../constants/httpStatus';
-import { AdminRole } from '../constants/roles';
+import { ADMIN_ROLES, AdminRole } from '../constants/roles';
 import { AdminUser } from '../models/AdminUser.model';
 import { AppError } from '../utils/AppError';
 import { AdminJwtPayload, verifyAdminToken } from '../utils/jwt';
@@ -31,6 +31,13 @@ export async function authenticateAdmin(
 
     if (!admin || !admin.isActive) {
       throw new AppError('Admin account is inactive or not found', HTTP_STATUS.UNAUTHORIZED);
+    }
+
+    if (admin.role !== ADMIN_ROLES.OWNER && admin.role !== ADMIN_ROLES.MANAGER) {
+      throw new AppError(
+        'Admin privileges required. Please ask an owner to promote your role.',
+        HTTP_STATUS.FORBIDDEN
+      );
     }
 
     if ((decoded.tokenVersion ?? 0) !== (admin.tokenVersion ?? 0)) {

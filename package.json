@@ -8,9 +8,10 @@
     "build": "node node_modules/typescript/bin/tsc",
     "start": "node dist/server.js",
     "typecheck": "node node_modules/typescript/bin/tsc --noEmit",
-    "seed:admin": "node node_modules/tsx/dist/cli.mjs src/scripts/seedAdmin.ts",
     "seed:demo": "node node_modules/tsx/dist/cli.mjs src/scripts/seedCatalog.ts",
-    "test": "node node_modules/vitest/vitest.mjs run"
+    "test": "node node_modules/vitest/vitest.mjs run src/tests/api.test.ts src/tests/security-and-logic.test.ts",
+    "test:unit": "node node_modules/vitest/vitest.mjs run src/tests/api.test.ts src/tests/security-and-logic.test.ts",
+    "test:integration": "node node_modules/vitest/vitest.mjs run src/tests/integration.mongo.test.ts"
   },
   "keywords": [],
   "author": "",
@@ -41,6 +42,7 @@
     "@types/node": "^26.6.12",
     "@types/nodemailer": "^8.0.2",
     "@types/supertest": "^7.2.1",
+    "mongodb-memory-server": "^12.1.0",
     "supertest": "^7.3.2",
     "tsx": "^4.23.18",
     "typescript": "^7.1.2",

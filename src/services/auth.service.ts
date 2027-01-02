@@ -1,6 +1,7 @@
 import crypto from 'crypto';
 import bcrypt from 'bcryptjs';
 import { HTTP_STATUS } from '../constants/httpStatus';
+import { ADMIN_ROLES } from '../constants/roles';
 import { AdminUser, IAdminUser } from '../models/AdminUser.model';
 import { AppError } from '../utils/AppError';
 import { signAdminToken } from '../utils/jwt';
@@ -8,6 +9,34 @@ import { isEmailProviderConfigured, sendAdminPasswordResetOtpEmail } from './ema
 
 const MAX_OTP_ATTEMPTS = 5;
 const OTP_RESEND_COOLDOWN_MS = 60 * 1000;
+
+export async function registerUser(
+  name: string,
+  email: string,
+  password: string
+): Promise<{ id: string; name: string; email: string; role: string }> {
+  const normalizedEmail = email.toLowerCase().trim();
+  const existing = await AdminUser.findOne({ email: normalizedEmail });
+  if (existing) {
+    throw new AppError('An account with this email already exists', HTTP_STATUS.CONFLICT);
+  }
+
+  const passwordHash = await bcrypt.hash(password, 12);
+  const created = await AdminUser.create({
+    name: name.trim(),
+    email: normalizedEmail,
+    passwordHash,
+    role: ADMIN_ROLES.USER,
+    isActive: true,
+  });
+
+  return {
+    id: created._id.toString(),
+    name: created.name,
+    email: created.email,
+    role: created.role,
+  };
+}
 
 export async function loginAdmin(email: string, password: string): Promise<{
   token: string;
@@ -22,6 +51,13 @@ export async function loginAdmin(email: string, password: string): Promise<{
   const isMatch = await bcrypt.compare(password, admin.passwordHash);
   if (!isMatch) {
     throw new AppError('Invalid email or password', HTTP_STATUS.UNAUTHORIZED);
+  }
+
+  if (admin.role !== ADMIN_ROLES.OWNER && admin.role !== ADMIN_ROLES.MANAGER) {
+    throw new AppError(
+      'Your account is pending admin role approval.',
+      HTTP_STATUS.FORBIDDEN
+    );
   }
 
   admin.lastLoginAt = new Date();
@@ -65,9 +101,11 @@ export async function requestAdminPasswordReset(email: string): Promise<void> {
     );
   }
 
-  const admin = await AdminUser.findOne({ email: email.toLowerCase(), isActive: true }).select(
+  const normalizedEmail = email.toLowerCase().trim();
+  const admin = await AdminUser.findOne({ email: normalizedEmail, isActive: true }).select(
     '+resetOtpLastRequestedAt'
   );
+
   // Do not expose whether an admin email address exists
   if (!admin) {
     return;
@@ -86,11 +124,14 @@ export async function requestAdminPasswordReset(email: string): Promise<void> {
   const otp = String(crypto.randomInt(100000, 999999));
   const tokenHash = crypto.createHash('sha256').update(otp).digest('hex');
 
-  admin.resetPasswordTokenHash = tokenHash;
-  admin.resetPasswordExpiresAt = new Date(Date.now() + 15 * 60 * 1000);
-  admin.resetOtpAttempts = 0;
-  admin.resetOtpLastRequestedAt = new Date();
-  await admin.save();
+  await AdminUser.findByIdAndUpdate(admin._id, {
+    $set: {
+      resetPasswordTokenHash: tokenHash,
+      resetPasswordExpiresAt: new Date(Date.now() + 15 * 60 * 1000),
+      resetOtpAttempts: 0,
+      resetOtpLastRequestedAt: new Date(),
+    },
+  });
 
   try {
     await sendAdminPasswordResetOtpEmail({
@@ -99,11 +140,16 @@ export async function requestAdminPasswordReset(email: string): Promise<void> {
       otp,
     });
   } catch {
-    // Roll back OTP state if email delivery fails so we never leave an undelivered active OTP
-    admin.resetPasswordTokenHash = undefined;
-    admin.resetPasswordExpiresAt = undefined;
-    admin.resetOtpAttempts = 0;
-    await admin.save();
+    // Roll back OTP state if email delivery fails
+    await AdminUser.findByIdAndUpdate(admin._id, {
+      $unset: {
+        resetPasswordTokenHash: 1,
+        resetPasswordExpiresAt: 1,
+      },
+      $set: {
+        resetOtpAttempts: 0,
+      },
+    });
     throw new AppError(
       'Unable to send reset code right now. Please try again later.',
       HTTP_STATUS.INTERNAL_SERVER_ERROR
@@ -116,38 +162,70 @@ export async function resetAdminPassword(
   otp: string,
   newPassword: string
 ): Promise<void> {
-  const admin = await AdminUser.findOne({
-    email: email.toLowerCase(),
-    isActive: true,
-    resetPasswordExpiresAt: { $gt: new Date() },
-  }).select('+resetPasswordTokenHash +resetPasswordExpiresAt +resetOtpAttempts');
+  const normalizedEmail = email.toLowerCase().trim();
+  const tokenHash = crypto.createHash('sha256').update(otp).digest('hex');
+  const newPasswordHash = await bcrypt.hash(newPassword, 12);
+  const now = new Date();
 
-  if (!admin || !admin.resetPasswordTokenHash) {
-    throw new AppError('Invalid or expired verification code', HTTP_STATUS.BAD_REQUEST);
+  // Atomic single-use OTP consumption: only ONE concurrent request can match and consume this OTP
+  const consumed = await AdminUser.findOneAndUpdate(
+    {
+      email: normalizedEmail,
+      isActive: true,
+      resetPasswordTokenHash: tokenHash,
+      resetPasswordExpiresAt: { $gt: now },
+      resetOtpAttempts: { $lt: MAX_OTP_ATTEMPTS },
+    },
+    {
+      $set: {
+        passwordHash: newPasswordHash,
+        resetOtpAttempts: 0,
+      },
+      $unset: {
+        resetPasswordTokenHash: 1,
+        resetPasswordExpiresAt: 1,
+        resetOtpLastRequestedAt: 1,
+      },
+      $inc: {
+        tokenVersion: 1,
+      },
+    },
+    { new: true }
+  );
+
+  if (consumed) {
+    return;
   }
 
-  const tokenHash = crypto.createHash('sha256').update(otp).digest('hex');
-  if (tokenHash !== admin.resetPasswordTokenHash) {
-    const nextAttempts = (admin.resetOtpAttempts ?? 0) + 1;
-    admin.resetOtpAttempts = nextAttempts;
-    if (nextAttempts >= MAX_OTP_ATTEMPTS) {
-      admin.resetPasswordTokenHash = undefined;
-      admin.resetPasswordExpiresAt = undefined;
-    }
-    await admin.save();
+  // Atomically increment failed attempts if an active unexpired OTP exists for this account
+  const failedAttemptDoc = await AdminUser.findOneAndUpdate(
+    {
+      email: normalizedEmail,
+      isActive: true,
+      resetPasswordTokenHash: { $exists: true },
+      resetPasswordExpiresAt: { $gt: now },
+    },
+    {
+      $inc: { resetOtpAttempts: 1 },
+    },
+    { new: true }
+  ).select('+resetOtpAttempts');
+
+  if (failedAttemptDoc && (failedAttemptDoc.resetOtpAttempts ?? 0) >= MAX_OTP_ATTEMPTS) {
+    await AdminUser.updateOne(
+      { _id: failedAttemptDoc._id, resetOtpAttempts: { $gte: MAX_OTP_ATTEMPTS } },
+      {
+        $unset: {
+          resetPasswordTokenHash: 1,
+          resetPasswordExpiresAt: 1,
+        },
+      }
+    );
     throw new AppError(
-      nextAttempts >= MAX_OTP_ATTEMPTS
-        ? 'Too many invalid attempts. Please request a new reset code.'
-        : 'Invalid or expired verification code',
+      'Too many invalid attempts. Please request a new reset code.',
       HTTP_STATUS.BAD_REQUEST
     );
   }
 
-  admin.passwordHash = await bcrypt.hash(newPassword, 12);
-  admin.resetPasswordTokenHash = undefined;
-  admin.resetPasswordExpiresAt = undefined;
-  admin.resetOtpAttempts = 0;
-  admin.resetOtpLastRequestedAt = undefined;
-  admin.tokenVersion = (admin.tokenVersion ?? 0) + 1;
-  await admin.save();
+  throw new AppError('Invalid or expired verification code', HTTP_STATUS.BAD_REQUEST);
 }

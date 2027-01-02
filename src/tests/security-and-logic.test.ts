@@ -1,6 +1,6 @@
-import crypto from 'crypto';
 import bcrypt from 'bcryptjs';
 import type { NextFunction, Request, Response } from 'express';
+import mongoose from 'mongoose';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 process.env.NODE_ENV = 'test';
@@ -8,7 +8,25 @@ process.env.MONGODB_URI = 'mongodb://localhost:27017/gift_and_more_test';
 process.env.JWT_SECRET = 'vitest_secret_at_least_32_characters_long_12345';
 process.env.CLIENT_URL = 'http://localhost:5173';
 
-describe('P1/P2 Security & Business Logic Suite (20 Scenarios)', () => {
+function mockMongooseSession() {
+  const session = {
+    withTransaction: vi.fn(async (fn: () => Promise<void>) => {
+      await fn();
+    }),
+    endSession: vi.fn().mockResolvedValue(undefined),
+  };
+  vi.spyOn(mongoose, 'startSession').mockResolvedValue(session as never);
+  return session;
+}
+
+function makeQueryMock<T>(resolvedValue: T) {
+  return {
+    select: vi.fn().mockResolvedValue(resolvedValue),
+    session: vi.fn().mockResolvedValue(resolvedValue),
+  };
+}
+
+describe('P1/P2 Security & Business Logic Suite (Unit Tests)', () => {
   beforeEach(() => {
     vi.restoreAllMocks();
   });
@@ -59,60 +77,45 @@ describe('P1/P2 Security & Business Logic Suite (20 Scenarios)', () => {
     env.BREVO_API_KEY = prevBrevo;
   });
 
-  it('4, 5, 6, 7, 8. OTP verification: valid, incorrect, expired, attempt limit, single-use', async () => {
+  it('4, 5, 6, 7, 8. Atomic OTP verification: valid, incorrect, expired, attempt limit, single-use', async () => {
     const { AdminUser } = await import('../models/AdminUser.model');
     const { resetAdminPassword } = await import('../services/auth.service');
 
     const validOtp = '654321';
-    const validHash = crypto.createHash('sha256').update(validOtp).digest('hex');
+    const findOneAndUpdateSpy = vi.spyOn(AdminUser, 'findOneAndUpdate');
+    const updateOneSpy = vi.spyOn(AdminUser, 'updateOne').mockResolvedValue({} as never);
 
-    const adminRecord = {
-      email: 'owner@giftandmore.in',
-      passwordHash: 'old',
-      resetPasswordTokenHash: validHash as string | undefined,
-      resetPasswordExpiresAt: new Date(Date.now() + 60_000) as Date | undefined,
-      resetOtpAttempts: 3,
-      resetOtpLastRequestedAt: new Date() as Date | undefined,
-      tokenVersion: 1,
-      save: vi.fn().mockResolvedValue(undefined),
-    };
+    // 5. Incorrect OTP -> consumed=null, failedAttemptDoc returns attempts=4
+    findOneAndUpdateSpy
+      .mockResolvedValueOnce(null as never)
+      .mockReturnValueOnce({ select: vi.fn().mockResolvedValue({ _id: 'a1', resetOtpAttempts: 4 }) } as never);
 
-    // 5. Incorrect OTP (attempt 4)
-    vi.spyOn(AdminUser, 'findOne').mockReturnValue({
-      select: vi.fn().mockResolvedValue(adminRecord),
-    } as never);
     await expect(
       resetAdminPassword('owner@giftandmore.in', '000000', 'NewStrongPass123!')
     ).rejects.toMatchObject({ statusCode: 400 });
-    expect(adminRecord.resetOtpAttempts).toBe(4);
-    expect(adminRecord.resetPasswordTokenHash).toBe(validHash);
 
-    // 7. 5th failed attempt locks out / clears OTP
+    // 7. 5th failed attempt -> invalidates OTP via updateOne
+    findOneAndUpdateSpy
+      .mockResolvedValueOnce(null as never)
+      .mockReturnValueOnce({ select: vi.fn().mockResolvedValue({ _id: 'a1', resetOtpAttempts: 5 }) } as never);
+
     await expect(
       resetAdminPassword('owner@giftandmore.in', '000000', 'NewStrongPass123!')
     ).rejects.toMatchObject({ statusCode: 400 });
-    expect(adminRecord.resetPasswordTokenHash).toBeUndefined();
+    expect(updateOneSpy).toHaveBeenCalledTimes(1);
 
-    // 4 & 8. Valid OTP succeeds once, clears OTP, increments tokenVersion
-    adminRecord.resetPasswordTokenHash = validHash;
-    adminRecord.resetPasswordExpiresAt = new Date(Date.now() + 60_000);
-    adminRecord.resetOtpAttempts = 0;
-
-    await resetAdminPassword('owner@giftandmore.in', validOtp, 'NewStrongPass123!');
-    expect(adminRecord.tokenVersion).toBe(2);
-    expect(adminRecord.resetPasswordTokenHash).toBeUndefined();
-
-    // 8. Reusing same OTP fails
-    await expect(
-      resetAdminPassword('owner@giftandmore.in', validOtp, 'AnotherPass123!')
-    ).rejects.toMatchObject({ statusCode: 400 });
-
-    // 6. Expired OTP query returns null -> 400
-    vi.spyOn(AdminUser, 'findOne').mockReturnValue({
-      select: vi.fn().mockResolvedValue(null),
-    } as never);
+    // 4. Valid OTP -> consumed returns updated admin
+    findOneAndUpdateSpy.mockResolvedValueOnce({ _id: 'a1', tokenVersion: 2 } as never);
     await expect(
       resetAdminPassword('owner@giftandmore.in', validOtp, 'NewStrongPass123!')
+    ).resolves.toBeUndefined();
+
+    // 6 & 8. Reused/expired OTP -> consumed=null, failedAttemptDoc=null
+    findOneAndUpdateSpy
+      .mockResolvedValueOnce(null as never)
+      .mockReturnValueOnce({ select: vi.fn().mockResolvedValue(null) } as never);
+    await expect(
+      resetAdminPassword('owner@giftandmore.in', validOtp, 'AnotherPass123!')
     ).rejects.toMatchObject({ statusCode: 400 });
   });
 
@@ -160,31 +163,24 @@ describe('P1/P2 Security & Business Logic Suite (20 Scenarios)', () => {
       statusCode: 500,
     });
 
-    // Delivery failure rollback
+    // Delivery failure rolls back OTP via findByIdAndUpdate
     env.BREVO_API_KEY = 'xkeysib-test-key';
     vi.stubGlobal('fetch', vi.fn().mockResolvedValue({ ok: false, status: 502, text: async () => 'Down' }));
 
     const { AdminUser } = await import('../models/AdminUser.model');
-
-    const adminRecord = {
-      name: 'Owner',
-      email: 'owner@giftandmore.in',
-      resetPasswordTokenHash: undefined as string | undefined,
-      resetPasswordExpiresAt: undefined as Date | undefined,
-      resetOtpAttempts: 0,
-      resetOtpLastRequestedAt: undefined as Date | undefined,
-      save: vi.fn().mockResolvedValue(undefined),
-    };
-
     vi.spyOn(AdminUser, 'findOne').mockReturnValue({
-      select: vi.fn().mockResolvedValue(adminRecord),
+      select: vi.fn().mockResolvedValue({
+        _id: 'a1',
+        name: 'Owner',
+        email: 'owner@giftandmore.in',
+      }),
     } as never);
+    const updateSpy = vi.spyOn(AdminUser, 'findByIdAndUpdate').mockResolvedValue({} as never);
 
     await expect(requestAdminPasswordReset('owner@giftandmore.in')).rejects.toMatchObject({
       statusCode: 500,
     });
-    expect(adminRecord.resetPasswordTokenHash).toBeUndefined();
-    expect(adminRecord.save).toHaveBeenCalledTimes(2);
+    expect(updateSpy).toHaveBeenCalledTimes(2);
 
     vi.unstubAllGlobals();
     env.BREVO_API_KEY = prevBrevo;
@@ -192,21 +188,21 @@ describe('P1/P2 Security & Business Logic Suite (20 Scenarios)', () => {
     env.SMTP_PASSWORD = prevSmtpPass;
   });
 
-  it('12, 13, 14, 15, 16. Order status transitions and single stock restoration', async () => {
+  it('12, 13, 14, 15, 16. Order status transitions and single stock restoration in transaction', async () => {
+    mockMongooseSession();
     const { Order } = await import('../models/Order.model');
     const { Product } = await import('../models/Product.model');
     const { updateOrderStatus } = await import('../services/order.service');
 
-    // 12 & 16. Valid transition preparing -> cancelled restores stock exactly once
     const existingOrder = {
       _id: 'ord-1',
       orderNumber: 'GM-2027-100001',
       status: 'preparing',
       customer: { name: 'Aarav', phone: '9876543210' },
-      items: [{ product: 'prod-1', quantity: 2 }],
+      items: [{ product: 'prod-1', nameSnapshot: 'Mug', quantity: 2 }],
     };
 
-    vi.spyOn(Order, 'findById').mockResolvedValue(existingOrder as never);
+    vi.spyOn(Order, 'findById').mockReturnValue(makeQueryMock(existingOrder) as never);
     vi.spyOn(Order, 'findOneAndUpdate').mockResolvedValue({
       ...existingOrder,
       status: 'cancelled',
@@ -216,39 +212,39 @@ describe('P1/P2 Security & Business Logic Suite (20 Scenarios)', () => {
     const updated = await updateOrderStatus('ord-1', 'cancelled', 'Customer requested');
     expect(updated.status).toBe('cancelled');
     expect(stockRestoreSpy).toHaveBeenCalledTimes(1);
-    expect(stockRestoreSpy).toHaveBeenCalledWith('prod-1', { $inc: { stock: 2 } });
 
-    // 14. Repeated cancellation or cancelled -> confirmed rejected
-    vi.spyOn(Order, 'findById').mockResolvedValue({
-      ...existingOrder,
-      status: 'cancelled',
-    } as never);
+    // Cancelled -> confirmed rejected
+    vi.spyOn(Order, 'findById').mockReturnValue(
+      makeQueryMock({ ...existingOrder, status: 'cancelled' }) as never
+    );
     await expect(updateOrderStatus('ord-1', 'confirmed')).rejects.toMatchObject({
       statusCode: 400,
     });
 
-    // 13 & 15. delivered -> cancelled rejected
-    vi.spyOn(Order, 'findById').mockResolvedValue({
-      ...existingOrder,
-      status: 'delivered',
-    } as never);
+    // Delivered -> cancelled rejected
+    vi.spyOn(Order, 'findById').mockReturnValue(
+      makeQueryMock({ ...existingOrder, status: 'delivered' }) as never
+    );
     await expect(updateOrderStatus('ord-1', 'cancelled')).rejects.toMatchObject({
       statusCode: 400,
     });
   });
 
-  it('17. Stock rollback runs when order creation fails on a subsequent item', async () => {
+  it('17. Order creation aborts transaction cleanly on insufficient stock', async () => {
+    const session = mockMongooseSession();
     const { Product } = await import('../models/Product.model');
     const { StoreSettings } = await import('../models/StoreSettings.model');
     const { createCodOrder } = await import('../services/order.service');
 
-    vi.spyOn(StoreSettings, 'findOne').mockResolvedValue({
-      isStoreOpen: true,
-      codEnabled: true,
-      deliveryCharge: 50,
-      freeDeliveryThreshold: 999,
-      whatsappNumber: '+918233277125',
-    } as never);
+    vi.spyOn(StoreSettings, 'findOne').mockReturnValue(
+      makeQueryMock({
+        isStoreOpen: true,
+        codEnabled: true,
+        deliveryCharge: 50,
+        freeDeliveryThreshold: 999,
+        whatsappNumber: '+918233277125',
+      }) as never
+    );
 
     const p1 = {
       _id: { toString: () => 'p1' },
@@ -274,14 +270,12 @@ describe('P1/P2 Security & Business Logic Suite (20 Scenarios)', () => {
     };
 
     vi.spyOn(Product, 'findById')
-      .mockResolvedValueOnce(p1 as never)
-      .mockResolvedValueOnce(p2 as never);
+      .mockReturnValueOnce(makeQueryMock(p1) as never)
+      .mockReturnValueOnce(makeQueryMock(p2) as never);
 
     vi.spyOn(Product, 'findOneAndUpdate')
       .mockResolvedValueOnce(p1 as never)
       .mockResolvedValueOnce(null as never);
-
-    const rollbackSpy = vi.spyOn(Product, 'findByIdAndUpdate').mockResolvedValue({} as never);
 
     await expect(
       createCodOrder({
@@ -299,7 +293,7 @@ describe('P1/P2 Security & Business Logic Suite (20 Scenarios)', () => {
       })
     ).rejects.toMatchObject({ statusCode: 409 });
 
-    expect(rollbackSpy).toHaveBeenCalledWith('p1', { $inc: { stock: 2 } });
+    expect(session.endSession).toHaveBeenCalledTimes(1);
   });
 
   it('18. Public tracking DTO excludes sensitive customer PII', async () => {

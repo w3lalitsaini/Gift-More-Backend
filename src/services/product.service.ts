@@ -234,15 +234,47 @@ export async function updateProductStock(id: string, stock: number): Promise<IPr
   return updated;
 }
 
-export async function deleteProduct(id: string): Promise<void> {
-  const deleted = await Product.findByIdAndDelete(id);
-  if (!deleted) {
+export async function archiveProduct(id: string): Promise<IProduct> {
+  const archived = await Product.findByIdAndUpdate(
+    id,
+    { isActive: false },
+    { new: true }
+  ).populate('category', 'name slug');
+
+  if (!archived) {
+    throw new AppError('Product not found', HTTP_STATUS.NOT_FOUND);
+  }
+  return archived;
+}
+
+export async function restoreProduct(id: string): Promise<IProduct> {
+  const existing = await Product.findById(id);
+  if (!existing) {
     throw new AppError('Product not found', HTTP_STATUS.NOT_FOUND);
   }
 
-  for (const img of deleted.images ?? []) {
-    void deleteCloudinaryImage(img.publicId).catch((err) =>
-      console.error('Cloudinary cleanup failed for product image:', err)
+  if (existing.pricingType === 'fixed' && typeof existing.price !== 'number') {
+    throw new AppError(
+      'Cannot restore fixed-price product without a valid price',
+      HTTP_STATUS.BAD_REQUEST
     );
   }
+
+  existing.isActive = true;
+  await existing.save();
+  return existing.populate('category', 'name slug');
+}
+
+export async function safeDeleteUnreferencedCloudinaryImage(
+  publicId: string,
+  excludeProductId?: string
+): Promise<void> {
+  const refCount = await Product.countDocuments({
+    ...(excludeProductId ? { _id: { $ne: excludeProductId } } : {}),
+    'images.publicId': publicId,
+  });
+  if (refCount > 0) {
+    return;
+  }
+  await deleteCloudinaryImage(publicId);
 }

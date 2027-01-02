@@ -49,11 +49,20 @@ export const updateProductStock = asyncHandler(async (req: Request, res: Respons
 });
 
 export const deleteProduct = asyncHandler(async (req: Request, res: Response) => {
-  await productService.deleteProduct(String(req.params.id));
+  const archived = await productService.archiveProduct(String(req.params.id));
   res.status(HTTP_STATUS.OK).json({
     success: true,
-    message: 'Product deleted successfully',
-    data: null,
+    message: 'Product archived successfully',
+    data: archived,
+  });
+});
+
+export const restoreProduct = asyncHandler(async (req: Request, res: Response) => {
+  const restored = await productService.restoreProduct(String(req.params.id));
+  res.status(HTTP_STATUS.OK).json({
+    success: true,
+    message: 'Product restored successfully',
+    data: restored,
   });
 });
 

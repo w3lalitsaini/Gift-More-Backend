@@ -10,10 +10,18 @@ import { validateRequest } from '../middleware/validate.middleware';
 import {
   forgotPasswordSchema,
   loginSchema,
+  registerSchema,
   resetPasswordSchema,
 } from '../validators/auth.validator';
 
 const router = Router();
+
+router.post(
+  '/register',
+  authRateLimiter,
+  validateRequest({ body: registerSchema }),
+  authController.register
+);
 
 router.post(
   '/login',
